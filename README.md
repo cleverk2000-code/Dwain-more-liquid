@@ -22,3 +22,5 @@ Home Assistant용 밝은 터치 대시보드 카드입니다. HA에 등록된 �
 카드에 `weather_entity`를 지정하면 여러 날씨 엔티티 중 사용할 것을 고를 수 있습니다. `room_order`로 방 순서를 바꾸고 `hidden_areas`, `hidden_entities`로 제외할 항목을 지정할 수 있습니다. `area_overrides`와 `entity_overrides`로 이름·아이콘을 조정하거나 스위치의 표시 그룹을 지정할 수 있습니다. 구역 ID와 엔티티 ID는 각 Home Assistant 로컬 구성에만 적습니다.
 
 Dwains More가 있으면 방의 미니 아이콘 설정을 읽어 사용합니다. 연동을 끄려면 카드에 `use_dwains_summary: false`를 넣으세요. Dwains More가 없어도 구역 레지스트리와 기본 상태 요약으로 동작합니다.
+
+최신 Home Assistant에서 HACS 대신 **Marketplace**가 표시되면, **설정 → Marketplace → 사용자 지정 저장소 추가**에서 같은 공개 URL을 추가해 대시보드로 설치하세요.

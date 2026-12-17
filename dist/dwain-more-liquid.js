@@ -80,6 +80,8 @@ button:focus-visible,.forecast-track:focus-visible{outline:2px solid #4083ad;out
 .error{min-height:22px;color:#a3444c;font-size:12px}
 @container (min-width:720px){.home-grid{grid-template-columns:minmax(0,1.22fr) minmax(0,1fr)}.groups{grid-template-columns:repeat(2,minmax(0,1fr))}.status{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.room-grid{grid-template-columns:repeat(auto-fit,minmax(min(120px,100%),1fr))}}
 @container (max-width:410px){.skin{padding:13px}.arrow{display:none}.tab{padding-inline:11px}.weather,.rooms-home{padding-inline:13px}.week-row{gap:4px;grid-template-columns:38px 17px 26px 28px minmax(18px,1fr) 28px}}
+@media(orientation:landscape){.status{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}}
+@media(orientation:portrait){.status{flex-wrap:wrap;overflow:visible}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 `;
 
@@ -153,10 +155,10 @@ function buildRooms(h,config,reg){
   const by=Object.fromEntries(source.map(a=>[a.id,a]));
   for(const [id,state] of Object.entries(h.states||{})){
     const domain=slug(id), a=state.attributes||{}, r=entityEntries[id]||{}, o=config.entity_overrides?.[id]??{};
-    if(r.disabled_by||r.hidden_by||r.h||r.entity_category||r.ec||o.hidden===true||array(config.hidden_entities).includes(id))continue;
+    if(r.disabled_by||r.hidden_by||r.hb||r.entity_category||r.ec!=null||o.hidden===true||array(config.hidden_entities).includes(id))continue;
     if(array(config.include_domains).length&&!config.include_domains.includes(domain))continue;
-    if(domain==='media_player'&&/music.assistant/i.test(r.platform||id))continue;
-    const label=o.name||r.name||a.friendly_name||id;
+    if(domain==='media_player'&&/music.assistant/i.test(r.platform||r.pl||id))continue;
+    const label=o.name||r.name||a.friendly_name||r.en||id;
     const group=Object.hasOwn(GROUPS,o.group)?o.group:groupFor(domain,a,label+' '+id);
     if(!group)continue;
     const device=devices[r.device_id||r.di]||{};

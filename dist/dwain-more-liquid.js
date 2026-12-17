@@ -72,6 +72,19 @@ button:focus-visible,.forecast-track:focus-visible{outline:2px solid #4083ad;out
 .tile strong{font-size:13px;font-weight:720;letter-spacing:-.025em;word-break:keep-all;overflow-wrap:anywhere}
 .tile small{color:#62758b;font-size:11px;line-height:1.2}
 .tile b{position:absolute;right:10px;top:12px;width:6px;height:6px;border-radius:50%;background:#cbd5df}
+.heat-tile{grid-column:1/-1;gap:9px;padding:11px}
+.heat-tile.heating-on{border-color:#f2dfc4;background:linear-gradient(140deg,#fffefa,#fff4e3)}
+.heat-tile.heating-on .symbol{color:#92521c}
+.heat-heading{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:7px;align-items:center;width:100%}
+.heat-heading small{display:block;margin-top:3px}
+.heat-readings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:7px}
+.heat-readings>div{padding:6px 10px;border-radius:10px;background:#ffffffa6;display:grid;gap:2px;font-weight:700;font-size:16px;font-variant-numeric:tabular-nums}
+.heat-adjust{display:grid;grid-template-columns:minmax(44px,1fr) minmax(44px,1fr) minmax(44px,1fr);width:100%;gap:6px}
+.heat-btn,.heat-details{min-height:44px;border:1px solid #dce5ee;border-radius:12px;background:#ffffffb8;font:inherit;color:#30526c;padding:0 10px;white-space:nowrap}
+.heat-btn:active,.heat-details:active{background:#e9f2f8}
+.heat-btn:disabled{opacity:.42;cursor:default}
+.heat-adjust .heat-btn{font-size:20px;font-weight:680}
+.heat-details,.heat-heading .heat-btn{font-size:12px;font-weight:700}
 .tile[aria-pressed=true] b{background:#4898c8;box-shadow:0 0 0 3px #4898c819}
 .empty{padding:24px;color:#60758d;font-size:14px}
 .error{min-height:22px;color:#a3444c;font-size:12px}
@@ -121,6 +134,35 @@ const icon=name=>MDI.test(name||'')?'<ha-icon aria-hidden="true" icon="'+escapeH
 const finite=x=>x!==null&&x!==undefined&&x!==''&&Number.isFinite(Number(x));
 const reading=(x,unit='',digits=0)=>finite(x)?Number(x).toLocaleString('ko-KR',{maximumFractionDigits:digits})+unit:'—';
 const offline=x=>!x||['unavailable','unknown','none'].includes(x.state);
+const isIndoorAqi=(id,a,label)=> {
+  const key=[id,a.friendly_name,label].filter(Boolean).join(' ').replace(/[._-]/g,' ');
+  return !/\boutdoor\b|\boutside\b|실외|외부|야외/.test(key.toLowerCase()) &&
+    (['aqi','air_quality_index'].includes(a.device_class)||
+     /\baqi\b|\bair quality index\b|\bindoor air quality\b|공기\s*질\s*지수/i.test(key));
+};
+function heatControls(st){
+  const a=st?.attributes||{}, modes=list(a.hvac_modes);
+  if(!modes.includes('heat'))return null;
+  const online=!offline(st);
+  const on=st.state==='heat'||st.state==='heat_cool'||st.state==='auto';
+  const status=!online?'연결 안 됨':st.state==='off'?'꺼짐':st.state==='heat'?
+    (a.hvac_action==='heating'?'켜짐 · 가열 중':a.hvac_action==='idle'?'켜짐 · 대기 중':'켜짐'):
+    ({auto:'자동',heat_cool:'냉난방 자동',cool:'냉방',fan_only:'송풍',dry:'제습'}[st.state]||st.state);
+  const current=finite(a.current_temperature)?Number(a.current_temperature):null;
+  const target=finite(a.temperature)?Number(a.temperature):null;
+  const step=finite(a.target_temp_step)&&Number(a.target_temp_step)>0?Number(a.target_temp_step):1;
+  const min=finite(a.min_temp)?Number(a.min_temp):null, max=finite(a.max_temp)?Number(a.max_temp):null;
+  // Some thermostats wake when their setpoint changes. Keep power and target separate.
+  const adjust=online&&st.state==='heat'&&target!==null&&(!finite(a.supported_features)||(Number(a.supported_features)&1)===1);
+  const next=direction=>{
+    if(!adjust)return null;
+    const value=Number((target+step*direction).toFixed(4));
+    const bound=direction<0?min:max;
+    return bound!==null&&(direction<0?value<bound:value>bound)?null:value;
+  };
+  const mode=online?(on?(modes.includes('off')?'off':null):'heat'):null;
+  return {status,current,target,on,mode,down:next(-1),up:next(1)};
+}
 const slug=x=>String(x||'').split('.')[0];
 const ko=(a,b)=>a.localeCompare(b,'ko');
 const arrayToMap=(x,field)=>Object.fromEntries(entries(x).filter(r=>r?.[field]).map(r=>[r[field],r]));
@@ -177,6 +219,7 @@ function buildRooms(h,config,reg){
     const area=r.area_id||r.ai||device.area_id||a.area_id||'_other';
     const label=o.name||legacyEntity?.name||r.name||a.friendly_name||r.en||id;
     const group=Object.hasOwn(GROUPS,o.group)?o.group:groupFor(domain,a,label+' '+id);
+    const deviceClass=domain==='sensor'&&isIndoorAqi(id,a,label)?'liquid_indoor_aqi':a.device_class;
     const explicitHide=o.hidden===true||array(config.hidden_entities).includes(id);
     const isRegistryHidden=r.disabled_by||r.hidden_by||r.hb||(!dw&&(r.entity_category||r.ec!=null));
     const disabled=isRegistryHidden||legacyEntity?.disabled||explicitHide;
@@ -184,8 +227,8 @@ function buildRooms(h,config,reg){
     // disabled or excluded. Keep the miniature status and control list separate.
     if(!disabled&&!legacyEntity?.excluded&&group&&Object.hasOwn(by,o.area||area)){
       const relevant=['light','air','climate','cover'].includes(group)
-          || domain==='binary_sensor' || !!a.device_class;
-      if(relevant)by[o.area||area].summary.push({id,label,domain,group,state,deviceClass:a.device_class,
+          || domain==='binary_sensor' || !!deviceClass;
+      if(relevant)by[o.area||area].summary.push({id,label,domain,group,state,deviceClass,
         icon:group==='sensor'?'sensor':GROUPS[group][1]});
     }
     if(explicitHide||r.disabled_by)continue;
@@ -206,7 +249,7 @@ function buildRooms(h,config,reg){
       const customOnly=target.id!==(o.area||area)||!normalVisible;
       const ordered=dw?.cardRankByArea.get(target.id);
       const directRank=ordered?.get('entity:'+id),customRank=dw?.customRankByArea.get(target.id)?.get(id);
-      target.entities.push({id,label,domain,group:tileGroup,icon:glyph,toggle:allow&&(!customOnly||domain==='light'||tileGroup==='light')&&o.action!=='more-info',state,deviceClass:a.device_class,excluded:legacyEntity?.excluded===true,legacyCustom:customOnly,legacySort:directRank??customRank??(1000+(legacyEntity?.sort??99))});
+      target.entities.push({id,label,domain,group:tileGroup,icon:glyph,toggle:allow&&(!customOnly||domain==='light'||tileGroup==='light')&&o.action!=='more-info',state,deviceClass,climateInline:o.action!=='more-info',excluded:legacyEntity?.excluded===true,legacyCustom:customOnly,legacySort:directRank??customRank??(1000+(legacyEntity?.sort??99))});
     }
   }
   const rank=(r,list)=>{const i=list.indexOf(r);return i<0?1e6:i};
@@ -446,16 +489,33 @@ class DwainMoreLiquid extends HTMLElement{
     const groups=Object.entries(GROUPS).map(([k,[label,glyph]])=>{
       const es=a.entities.filter(x=>x.group===k);
       if(!es.length)return '';
-      const tiles=es.map(x=>'<button class="tile'+(offline(x.state)?' offline':'')+'" data-entity="'+escapeHtml(x.id)+'" '+(x.toggle&&!offline(x.state)?'aria-pressed="'+(x.state.state==='on')+'"':'')+'><span class="symbol">'+icon(x.icon)+'</span><strong>'+escapeHtml(x.label)+'</strong><small>'+escapeHtml(labelState(this.h,x))+'</small>'+(x.toggle&&!offline(x.state)?'<b aria-hidden="true"></b>':'')+'</button>').join('');
+      const tiles=es.map(x=>this.renderHeatTile(x)||'<button class="tile'+(offline(x.state)?' offline':'')+'" data-entity="'+escapeHtml(x.id)+'" '+(x.toggle&&!offline(x.state)?'aria-pressed="'+(x.state.state==='on')+'"':'')+'><span class="symbol">'+icon(x.icon)+'</span><strong>'+escapeHtml(x.label)+'</strong><small>'+escapeHtml(labelState(this.h,x))+'</small>'+(x.toggle&&!offline(x.state)?'<b aria-hidden="true"></b>':'')+'</button>').join('');
       return '<section class="group glass"><h2 class="section-title">'+icon(glyph)+label+'</h2><div class="tiles">'+tiles+'</div></section>';
     }).join('');
     this.replace(this.q('#slide-'+i),groups?'<div class="groups">'+groups+'</div>':'<p class="empty glass">이 공간에 표시할 기기가 없습니다.</p>');
   }
+  renderHeatTile(e){
+    if(e.domain!=='climate'||!e.climateInline)return '';
+    const m=heatControls(e.state);
+    if(!m)return '';
+    const id=escapeHtml(e.id), name=escapeHtml(e.label);
+    const rawUnit=e.state.attributes?.temperature_unit||this.h?.config?.unit_system?.temperature||'°';
+    const unit=escapeHtml(rawUnit);
+    const fmt=n=>n===null?'—':reading(n,'',2)+unit;
+    const btn=(action,label,mark,disabled=false,extra='')=>'<button type="button" class="heat-btn" data-entity="'+id+'" data-heat="'+action+'" aria-label="'+name+' '+label+'" '+(disabled?'disabled ':'')+extra+'>'+mark+'</button>';
+    return '<article class="tile heat-tile'+(offline(e.state)?' offline':'')+(m.on?' heating-on':'')+'" aria-label="'+name+'">'+
+      '<div class="heat-heading"><span class="symbol">'+icon(e.icon)+'</span><div><strong>'+name+'</strong><small>'+escapeHtml(m.status)+'</small></div>'+
+      btn('power',m.on?'난방 끄기':'난방 켜기',m.on?'끄기':'켜기',!m.mode)+'</div>'+
+      '<div class="heat-readings"><div><small>현재 온도</small><span>'+fmt(m.current)+'</span></div><div><small>설정 온도</small><span>'+fmt(m.target)+'</span></div></div>'+
+      '<div class="heat-adjust">'+btn('down','설정 온도 내리기','−',m.down===null)+
+      '<button type="button" class="heat-details" data-entity="'+id+'" aria-label="'+name+' 상세">상세</button>'+
+      btn('up','설정 온도 올리기','+',m.up===null)+'</div></article>';
+  }
   replace(el,html){
     if(el._dwainHtml===html)return;
-    const active=this.sh.activeElement, key=el.contains(active)?active?.dataset?.entity:null;
+    const active=this.sh.activeElement, key=el.contains(active)?active?.dataset?.entity:null, action=active?.dataset?.heat;
     el._dwainHtml=html;el.innerHTML=html;
-    if(key)Array.from(el.querySelectorAll('[data-entity]')).find(x=>x.dataset.entity===key)?.focus({preventScroll:true});
+    if(key)Array.from(el.querySelectorAll('[data-entity]')).find(x=>x.dataset.entity===key&&x.dataset.heat===action)?.focus({preventScroll:true});
   }
   refreshSelection(){
     const room=this.rooms[this.mode];if(!room)return;
@@ -476,7 +536,7 @@ class DwainMoreLiquid extends HTMLElement{
     const allowed=room.id==='_home'?this.rooms.flatMap(x=>x.entities).filter(e=>!e.legacyCustom):[...(room.summary??[]),...room.entities];
     const es=[...new Map(allowed.filter(e=>!e.excluded).map(e=>[e.id,e])).values()];
     const real=es.filter(e=>!offline(e.state)), lights=real.filter(e=>e.group==='light'&&['on','off'].includes(e.state.state));
-    const air=real.filter(e=>e.group==='air'&&['on','off'].includes(e.state.state)), unavailable=es.length-real.length;
+    const air=real.filter(e=>e.group==='air'&&['on','off'].includes(e.state.state));
     const chip=(type,text,active=false)=>'<span class="chip'+(active?' on':'')+'">'+icon(type)+escapeHtml(text)+'</span>';
     let s=room.id==='_home'&&this.rooms.length>1?chip('home',this.rooms.length-1+'개 공간'):'';
     if(room.id!=='_home'){
@@ -487,6 +547,8 @@ class DwainMoreLiquid extends HTMLElement{
         const e=real.find(r=>r.domain==='sensor'&&r.deviceClass===dc&&finite(r.state.state));
         if(e){const [label,glyph]=SUMMARY_NAMES[dc]||[e.label,'sensor'];s+=chip(glyph,label+' '+labelState(this.h,e));}
       }
+      const aqi=real.find(r=>r.domain==='sensor'&&r.deviceClass==='liquid_indoor_aqi'&&finite(r.state.state)&&Number(r.state.state)>=0);
+      if(aqi)s+=chip('air','실내 AQI '+reading(aqi.state.state,'',1));
       const binary=es.filter(x=>x.domain==='binary_sensor'||x.domain==='cover');
       const dcOf=x=>x.deviceClass;
       const wasAdded=new Set();
@@ -495,12 +557,12 @@ class DwainMoreLiquid extends HTMLElement{
         lst.forEach(x=>wasAdded.add(x.id));
         if(lst.some(x=>onStates.includes(x.state.state)))return chip(glyph,label+' '+onText,true);
         if(lst.every(x=>offStates.includes(x.state.state)))return chip(glyph,label+' '+offText);
-        return chip(glyph,label+' 확인 안 됨');
+        return '';
       };
       s+=statusFor(binary.filter(x=>['window','door','opening'].includes(dcOf(x))),'window','문·창문','열림','닫힘',['on','open','opening'],['off','closed']);
       s+=statusFor(binary.filter(x=>['occupancy','presence'].includes(dcOf(x))),'sensor','재실','있음','없음');
       if(!binary.some(x=>['occupancy','presence'].includes(dcOf(x))))s+=statusFor(binary.filter(x=>dcOf(x)==='motion'),'sensor','움직임','있음','없음');
-      const extras=binary.filter(x=>x.domain==='binary_sensor'&&!wasAdded.has(x.id)&&(dw?.binary?.includes(dcOf(x))||dw?.ids?.includes(x.id))).slice(0,5);
+      const extras=binary.filter(x=>!offline(x.state)&&x.domain==='binary_sensor'&&!wasAdded.has(x.id)&&(dw?.binary?.includes(dcOf(x))||dw?.ids?.includes(x.id))).slice(0,5);
       for(const e of extras){
         s+=chip(e.icon,e.label+' '+labelState(this.h,e),e.state.state==='on');
       }
@@ -508,7 +570,6 @@ class DwainMoreLiquid extends HTMLElement{
     if(lights.length){const n=lights.filter(x=>x.state.state==='on').length;s+=chip('light',n?'조명 '+n+'개 켜짐':'조명 꺼짐',n>0);}
     const fans=air.filter(x=>x.state.state==='on').length;
     if(fans)s+=chip('fan','공기 기기 '+fans+'개 작동',true);
-    if(unavailable)s+=chip('sensor','연결 안 됨 '+unavailable+'개');
     if(!s&&room.id!=='_home'&&room.entities.length)s=chip('sensor','기기 '+room.entities.length+'개');
     this.replace(this.q('.status'),s);
   }
@@ -545,6 +606,23 @@ class DwainMoreLiquid extends HTMLElement{
     if(!d.entity)return;
     const e=this.rooms[this.mode]?.entities.find(x=>x.id===d.entity),h=this.h,st=h.states[d.entity];
     if(!e)return;
+    if(d.heat){
+      const model=e.domain==='climate'&&e.climateInline?heatControls(st):null;
+      if(!model)return;
+      const temperature=d.heat==='down'?model.down:d.heat==='up'?model.up:null;
+      const power=d.heat==='power'&&model.mode;
+      if(!power&&temperature===null)return;
+      const out=this.q('.error');
+      this.busy??=new Set();
+      if(this.busy.has(e.id))return;
+      this.busy.add(e.id);out.textContent='';
+      try{
+        await h.callService('climate',power?'set_hvac_mode':'set_temperature',
+          power?{entity_id:e.id,hvac_mode:model.mode}:{entity_id:e.id,temperature});
+      }catch{out.textContent=e.label+' 난방 제어에 실패했습니다.';}
+      finally{this.busy.delete(e.id);}
+      return;
+    }
     if(!e.toggle||offline(st)){
       this.dispatchEvent(new CustomEvent('hass-more-info',{detail:{entityId:d.entity},bubbles:true,composed:true}));return;
     }

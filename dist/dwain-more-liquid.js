@@ -164,33 +164,45 @@ function buildRooms(h,config,reg){
   const entityEntries=arrayToMap(reg.entities,'entity_id');
   const source=Object.values(areas).map(a=>{
     const o=config.area_overrides?.[a.area_id]??{};
-    return {id:a.area_id,label:o.name||a.name||a.area_id,icon:o.icon||config.legacy_dwains_icons?.[a.area_id]||a.icon||'room',entities:[]};
+    return {id:a.area_id,label:o.name||a.name||a.area_id,icon:o.icon||config.legacy_dwains_icons?.[a.area_id]||a.icon||'room',entities:[],summary:[]};
   }).filter(a=>!dw?.disabledAreas.has(a.id)&&!array(config.hidden_areas).includes(a.id)&&config.area_overrides?.[a.id]?.hidden!==true);
-  if(config.include_unassigned)source.push({id:'_other',label:'미지정',icon:'room',entities:[]});
+  if(config.include_unassigned)source.push({id:'_other',label:'미지정',icon:'room',entities:[],summary:[]});
   const by=Object.fromEntries(source.map(a=>[a.id,a]));
   for(const [id,state] of Object.entries(h.states||{})){
     const domain=slug(id), a=state.attributes||{}, r=entityEntries[id]||{}, o=config.entity_overrides?.[id]??{};
     const legacyEntity=dw?.entities.get(id);
-    if(r.disabled_by||r.hidden_by||r.hb||(!dw&&(r.entity_category||r.ec!=null))||legacyEntity?.hidden||legacyEntity?.hiddenInArea||legacyEntity?.disabled||o.hidden===true||array(config.hidden_entities).includes(id))continue;
+    const device=devices[r.device_id||r.di]||{};
+    const area=r.area_id||r.ai||device.area_id||a.area_id||'_other';
+    const label=o.name||legacyEntity?.name||r.name||a.friendly_name||r.en||id;
+    const group=Object.hasOwn(GROUPS,o.group)?o.group:groupFor(domain,a,label+' '+id);
+    const explicitHide=o.hidden===true||array(config.hidden_entities).includes(id);
+    const isRegistryHidden=r.disabled_by||r.hidden_by||r.hb||(!dw&&(r.entity_category||r.ec!=null));
+    const disabled=isRegistryHidden||legacyEntity?.disabled||explicitHide;
+    // Dwains includes hidden-in-room sensors in room mini summaries unless
+    // disabled or excluded. Keep the miniature status and control list separate.
+    if(!disabled&&!legacyEntity?.excluded&&group&&Object.hasOwn(by,o.area||area)){
+      const relevant=['light','air','climate','cover'].includes(group)
+          || domain==='binary_sensor' || !!a.device_class;
+      if(relevant)by[o.area||area].summary.push({id,label,domain,group,state,deviceClass:a.device_class,
+        icon:group==='sensor'?'sensor':GROUPS[group][1]});
+    }
+    if(disabled||legacyEntity?.hidden||legacyEntity?.hiddenInArea)continue;
     if(dw?.hideUnavailable&&state.state==='unavailable')continue;
     if(array(config.include_domains).length&&!config.include_domains.includes(domain))continue;
     if(domain==='media_player'&&/music.assistant/i.test(r.platform||r.pl||id))continue;
-    const label=o.name||legacyEntity?.name||r.name||a.friendly_name||r.en||id;
     const customRooms=dw?.roomsByCustomEntity.get(id)||[];
-    const group=Object.hasOwn(GROUPS,o.group)?o.group:(groupFor(domain,a,label+' '+id)||(dw&&(entityEntries[id]||customRooms.length)?'other':null));
-    if(!group)continue;
-    const device=devices[r.device_id||r.di]||{};
-    const area=r.area_id||r.ai||device.area_id||a.area_id||'_other';
+    const tileGroup=group||(dw&&(entityEntries[id]||customRooms.length)?'other':null);
+    if(!tileGroup)continue;
     const targets=[...new Set([o.area||area,...customRooms])].map(x=>by[x]).filter(Boolean);
     if(!targets.length)continue;
     const allow=['light','fan','switch','humidifier'].includes(domain)&&!/(?:엘리베이터|현관|도어락|차고|차단기|시동|가스|난방|보일러|비상|보안|가스밸브|elevator|door|garage|valve|lock|boiler|engine|alarm|breaker)/i.test(label+' '+id);
-    const grp=GROUPS[group];
+    const grp=GROUPS[tileGroup];
     const glyph=o.icon||config.legacy_dwains_icons?.[id]||(group==='sensor'?({temperature:'temp',humidity:'humid',carbon_dioxide:'air',window:'window',door:'window'}[a.device_class]||'sensor'):grp[1]);
     for(const target of targets){
       const customOnly=target.id!==(o.area||area);
       const ordered=dw?.cardRankByArea.get(target.id);
       const directRank=ordered?.get('entity:'+id),customRank=dw?.customRankByArea.get(target.id)?.get(id);
-      target.entities.push({id,label,domain,group,icon:glyph,toggle:allow&&!customOnly&&o.action!=='more-info',state,deviceClass:a.device_class,excluded:legacyEntity?.excluded===true,legacyCustom:customOnly,legacySort:directRank??customRank??(1000+(legacyEntity?.sort??99))});
+      target.entities.push({id,label,domain,group:tileGroup,icon:glyph,toggle:allow&&!customOnly&&o.action!=='more-info',state,deviceClass:a.device_class,excluded:legacyEntity?.excluded===true,legacyCustom:customOnly,legacySort:directRank??customRank??(1000+(legacyEntity?.sort??99))});
     }
   }
   const rank=(r,list)=>{const i=list.indexOf(r);return i<0?1e6:i};
@@ -457,9 +469,10 @@ class DwainMoreLiquid extends HTMLElement{
     for(const s of this.sh.querySelectorAll('.slide'))s.inert=s.id!=='slide-'+this.mode;
     this.q('[data-move="-1"]').disabled=this.mode<=0;
     this.q('[data-move="1"]').disabled=this.mode>=this.rooms.length-1;
-    const es=(room.id==='_home'?[...new Map(this.rooms.flatMap(x=>x.entities).filter(e=>!e.legacyCustom).map(e=>[e.id,e])).values()]:room.entities).filter(e=>!e.excluded);
-    const real=es.filter(e=>!offline(e.state)), lights=real.filter(e=>e.group==='light'&&e.toggle);
-    const air=real.filter(e=>e.group==='air'&&e.toggle), unavailable=es.length-real.length;
+    const allowed=room.id==='_home'?this.rooms.flatMap(x=>x.entities).filter(e=>!e.legacyCustom):[...(room.summary??[]),...room.entities];
+    const es=[...new Map(allowed.filter(e=>!e.excluded).map(e=>[e.id,e])).values()];
+    const real=es.filter(e=>!offline(e.state)), lights=real.filter(e=>e.group==='light'&&['on','off'].includes(e.state.state));
+    const air=real.filter(e=>e.group==='air'&&['on','off'].includes(e.state.state)), unavailable=es.length-real.length;
     const chip=(type,text,active=false)=>'<span class="chip'+(active?' on':'')+'">'+icon(type)+escapeHtml(text)+'</span>';
     let s=room.id==='_home'&&this.rooms.length>1?chip('home',this.rooms.length-1+'개 공간'):'';
     if(room.id!=='_home'){
@@ -492,6 +505,7 @@ class DwainMoreLiquid extends HTMLElement{
     const fans=air.filter(x=>x.state.state==='on').length;
     if(fans)s+=chip('fan','공기 기기 '+fans+'개 작동',true);
     if(unavailable)s+=chip('sensor','연결 안 됨 '+unavailable+'개');
+    if(!s&&room.id!=='_home'&&room.entities.length)s=chip('sensor','기기 '+room.entities.length+'개');
     this.replace(this.q('.status'),s);
   }
   motion(){return matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'}

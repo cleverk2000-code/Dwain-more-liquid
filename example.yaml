@@ -1,0 +1,7 @@
+title: Dwain More Liquid
+views:
+  - title: 홈
+    path: home
+    type: panel
+    cards:
+      - type: custom:dwain-more-liquid

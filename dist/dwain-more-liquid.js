@@ -143,12 +143,14 @@ function groupFor(domain,a,text){
 const ENTITY_ID=/^[a-z_][a-z0-9_]*\.[a-z0-9_]+$/;
 function collectCardEntities(root){
   const ids=new Set();let visited=0;
-  const branches=['cards','card','sections','columns','rows','row','elements','chips','groups'];
+  const branches=['cards','card','sections','columns','rows','row','elements','chips','groups','items','tiles','buttons','entities'];
   const add=x=>{if(typeof x==='string'&&ENTITY_ID.test(x))ids.add(x);};
   const walk=(v,depth)=>{
     if(!v||typeof v!=='object'||depth>12||++visited>500)return;
     if(Array.isArray(v)){for(const item of v.slice(0,120))walk(item,depth+1);return;}
     add(v.entity);
+    add(v.entity_id);
+    add(v.input_entity);
     if(Array.isArray(v.entities))for(const item of v.entities.slice(0,120)){
       if(typeof item==='string')add(item);else walk(item,depth+1);
     }
@@ -186,23 +188,25 @@ function buildRooms(h,config,reg){
       if(relevant)by[o.area||area].summary.push({id,label,domain,group,state,deviceClass:a.device_class,
         icon:group==='sensor'?'sensor':GROUPS[group][1]});
     }
-    if(disabled||legacyEntity?.hidden||legacyEntity?.hiddenInArea)continue;
-    if(dw?.hideUnavailable&&state.state==='unavailable')continue;
+    if(explicitHide||r.disabled_by)continue;
     if(array(config.include_domains).length&&!config.include_domains.includes(domain))continue;
     if(domain==='media_player'&&/music.assistant/i.test(r.platform||r.pl||id))continue;
     const customRooms=dw?.roomsByCustomEntity.get(id)||[];
+    // Dwains applies room-hide and unavailable filters to its generated tiles,
+    // not to explicit references rendered by user-authored cards.
+    const normalVisible=!disabled&&!legacyEntity?.hidden&&!legacyEntity?.hiddenInArea&&!(dw?.hideUnavailable&&state.state==='unavailable');
     const tileGroup=group||(dw&&(entityEntries[id]||customRooms.length)?'other':null);
     if(!tileGroup)continue;
-    const targets=[...new Set([o.area||area,...customRooms])].map(x=>by[x]).filter(Boolean);
+    const targets=[...new Set([...(normalVisible?[o.area||area]:[]),...customRooms])].map(x=>by[x]).filter(Boolean);
     if(!targets.length)continue;
     const allow=['light','fan','switch','humidifier'].includes(domain)&&!/(?:엘리베이터|현관|도어락|차고|차단기|시동|가스|난방|보일러|비상|보안|가스밸브|elevator|door|garage|valve|lock|boiler|engine|alarm|breaker)/i.test(label+' '+id);
     const grp=GROUPS[tileGroup];
     const glyph=o.icon||config.legacy_dwains_icons?.[id]||(group==='sensor'?({temperature:'temp',humidity:'humid',carbon_dioxide:'air',window:'window',door:'window'}[a.device_class]||'sensor'):grp[1]);
     for(const target of targets){
-      const customOnly=target.id!==(o.area||area);
+      const customOnly=target.id!==(o.area||area)||!normalVisible;
       const ordered=dw?.cardRankByArea.get(target.id);
       const directRank=ordered?.get('entity:'+id),customRank=dw?.customRankByArea.get(target.id)?.get(id);
-      target.entities.push({id,label,domain,group:tileGroup,icon:glyph,toggle:allow&&!customOnly&&o.action!=='more-info',state,deviceClass:a.device_class,excluded:legacyEntity?.excluded===true,legacyCustom:customOnly,legacySort:directRank??customRank??(1000+(legacyEntity?.sort??99))});
+      target.entities.push({id,label,domain,group:tileGroup,icon:glyph,toggle:allow&&(!customOnly||domain==='light'||tileGroup==='light')&&o.action!=='more-info',state,deviceClass:a.device_class,excluded:legacyEntity?.excluded===true,legacyCustom:customOnly,legacySort:directRank??customRank??(1000+(legacyEntity?.sort??99))});
     }
   }
   const rank=(r,list)=>{const i=list.indexOf(r);return i<0?1e6:i};
